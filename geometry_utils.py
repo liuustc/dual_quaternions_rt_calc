@@ -1,0 +1,236 @@
+"""
+Geometry utilities for dual-quaternion camera pose estimation.
+Python translation of: get_dual_quaternions_init_val.m
+"""
+import numpy as np
+
+
+def get_rt(x0):
+    """Convert 8-element dual quaternion state to 3x4 [R|t] matrix."""
+    q0, q1, q2, q3, p0, px, py, pz = x0
+    return np.array([
+        [q0**2 + q1**2 - q2**2 - q3**2,  2*(q1*q2 - q0*q3),           2*(q0*q2 + q1*q3),           2*q0*px - 2*q1*p0 + 2*q2*pz - 2*q3*py],
+        [2*(q0*q3 + q1*q2),               q0**2 - q1**2 + q2**2 - q3**2, 2*(q2*q3 - q0*q1),          2*q0*py - 2*q1*pz - 2*q2*p0 + 2*q3*px],
+        [2*(q1*q3 - q0*q2),               2*(q0*q1 + q2*q3),           q0**2 - q1**2 - q2**2 + q3**2, 2*q0*pz + 2*q1*py - 2*q2*px - 2*q3*p0],
+    ], dtype=np.float64)
+
+
+def get_reprojection_error(As, Rt, uv, w3d):
+    """Compute reprojection error vector.
+
+    Args:
+        As: 3x3 camera intrinsic matrix
+        Rt: 3x4 [R|t] matrix
+        uv: Nx2 or Nx3 array of 2D image points (last col is ones/homogeneous)
+        w3d: Nx3 or Nx4 array of 3D world points (last col is ones/homogeneous)
+    Returns:
+        err: (2*N,) vector of [u_err; v_err] stacked
+    """
+    # Ensure row-major: rows = points
+    w3d = np.atleast_2d(w3d).copy()
+    uv = np.atleast_2d(uv).copy()
+    if w3d.shape[0] < w3d.shape[1]:
+        w3d = w3d.T
+    if uv.shape[0] < uv.shape[1]:
+        uv = uv.T
+    N = w3d.shape[0]
+    assert uv.shape[0] == N
+
+    # Ensure homogeneous (4xN and 3xN)
+    uv_h = np.column_stack([uv[:, :2], np.ones(N)]).T      # 3xN
+    w3d_h = np.column_stack([w3d[:, :3], np.ones(N)]).T    # 4xN
+
+    reproj = As @ Rt[:, :4] @ w3d_h  # 3xN
+    reproj[0, :] /= reproj[2, :]
+    reproj[1, :] /= reproj[2, :]
+
+    err = uv_h[:2, :] - reproj[:2, :]
+    return np.concatenate([err[0, :], err[1, :]])
+
+
+def normalize(pos):
+    """Isotropic normalization: center at centroid, scale avg distance to sqrt(2).
+
+    Args:
+        pos: Nx3 (2D points with homogeneous) or Nx4 (3D points with homogeneous)
+    Returns:
+        pos: normalized points (same shape as input)
+        T: transformation matrix (3x3 for 2D, 4x4 for 3D)
+    """
+    n_cols = pos.shape[1]
+
+    if n_cols == 3:
+        # 2D points: [u, v, 1]
+        uv = pos.copy()
+        tx = -np.mean(uv[:, 0])
+        ty = -np.mean(uv[:, 1])
+        uv[:, 0] += tx
+        uv[:, 1] += ty
+        dis = np.sum(np.sqrt(uv[:, 0]**2 + uv[:, 1]**2))
+        v = np.sqrt(2.0) / (dis / uv.shape[0])
+        tx *= v
+        ty *= v
+        T = np.array([
+            [v,  0,  tx],
+            [0,  v,  ty],
+            [0,  0,  1.0],
+        ])
+        pos = (T @ pos.T).T  # (3x3) @ (3xN) -> (3xN) -> Nx3
+    elif n_cols == 4:
+        # 3D points: [X, Y, Z, 1]
+        xyz = pos.copy()
+        tx = -np.mean(xyz[:, 0])
+        ty = -np.mean(xyz[:, 1])
+        tz = -np.mean(xyz[:, 2])
+        xyz[:, 0] += tx
+        xyz[:, 1] += ty
+        xyz[:, 2] += tz
+        dis = np.sum(np.sqrt(xyz[:, 0]**2 + xyz[:, 1]**2 + xyz[:, 2]**2))
+        v = np.sqrt(2.0) / (dis / xyz.shape[0])
+        tx *= v
+        ty *= v
+        tz *= v
+        T = np.array([
+            [v,  0,  0,  tx],
+            [0,  v,  0,  ty],
+            [0,  0,  v,  tz],
+            [0,  0,  0,  1.0],
+        ])
+        pos = (T @ pos.T).T
+    else:
+        raise ValueError(f"Expected 3 or 4 columns, got {n_cols}")
+
+    return pos, T
+
+
+def dlt(XYZ, uv):
+    """Direct Linear Transformation: compute 3x4 projection matrix P.
+
+    Args:
+        XYZ: Nx4 homogeneous 3D points
+        uv: Nx3 homogeneous 2D points
+    Returns:
+        P: 3x4 projection matrix such that uv ~ P @ XYZ
+    """
+    uv, T = normalize(uv)
+    XYZ, U = normalize(XYZ)
+
+    N = XYZ.shape[0]
+    A1 = np.vstack([np.zeros((N, 4)), XYZ])
+    A2 = np.vstack([-XYZ, np.zeros((N, 4))])
+    A3 = np.vstack([
+        np.column_stack([uv[:, 1]*XYZ[:, 0], uv[:, 1]*XYZ[:, 1],
+                         uv[:, 1]*XYZ[:, 2], uv[:, 1]*XYZ[:, 3]]),
+        np.column_stack([-uv[:, 0]*XYZ[:, 0], -uv[:, 0]*XYZ[:, 1],
+                         -uv[:, 0]*XYZ[:, 2], -uv[:, 0]*XYZ[:, 3]]),
+    ])
+    A = np.hstack([A1, A2, A3])  # 2N x 12
+
+    _, _, Vt = np.linalg.svd(A)
+    p = Vt[-1, :]  # last row of Vt = last column of V
+    P = p.reshape(3, 4, order='C')  # reshape row-major like MATLAB's column-major P(:)
+    # MATLAB: P = [P(1:4)';P(5:8)';P(9:12)']  — fills row by row
+    # Our p is [p1..p12], reshape(3,4) gives [[p1..p4],[p5..p8],[p9..p12]]
+    P = np.linalg.inv(T) @ P @ U
+    return P
+
+
+def get_init_val(Rt):
+    """Extract dual quaternion [q0,q1,q2,q3,p0,px,py,pz] from 3x4 [R|t].
+
+    Args:
+        Rt: 3x4 [R|t] matrix
+    Returns:
+        init_val: (8,) array [q0, q1, q2, q3, p0, px, py, pz]
+    """
+    R_t = Rt[:3, :3].T
+    a = R_t.flatten(order='F')  # column-major like MATLAB's R_t(:)
+
+    qz2 = (a[2] + a[6]) * (a[5] + a[7]) / (4.0 * (a[1] + a[3]))
+    assert qz2 >= 0, f"qz2={qz2} < 0"
+    q3 = np.sqrt(qz2)
+    q2 = (a[1] + a[3]) / (a[2] + a[6]) * q3
+    q1 = (a[2] + a[6]) / (a[5] + a[7]) * q2
+    q02 = a[0] - (q1**2 - q2**2 - q3**2)
+    assert q02 >= 0, f"q02={q02} < 0"
+    q0 = np.sqrt(q02)
+
+    q0q3 = (a[3] - a[1]) / 4.0
+    if q0q3 * q0 * q3 < 0:
+        q0 = -q0
+
+    if abs(a[1] - 2*(q1*q2 - q0*q3)) > 1e-5:
+        q3 = -q3
+        q2 = -q2
+        q1 = -q1
+        if q0q3 * q0 * q3 < 0:
+            q0 = -q0
+
+    A = np.array([
+        [-2*q1,  2*q0, -2*q3,  2*q2],
+        [-2*q2,  2*q3,  2*q0, -2*q1],
+        [-2*q3, -2*q2,  2*q1,  2*q0],
+    ], dtype=np.float64)
+    t = Rt[:3, 3]
+    # A is 3x4 underdetermined. MATLAB's A\t returns minimum-norm solution.
+    # We also enforce dual quaternion constraint: q·p = 0.
+    # null(A) = span(q), so p = p_particular + λ*q where λ = -(q·p_p)/(q·q)
+    Ap_pinv = np.linalg.pinv(A)
+    p_particular = Ap_pinv @ t
+    q_vec = np.array([q0, q1, q2, q3])
+    lam = -np.dot(q_vec, p_particular) / np.dot(q_vec, q_vec)
+    rs = p_particular + lam * q_vec
+    p0, px, py, pz = rs
+
+    RTs = get_rt(np.array([q0, q1, q2, q3, p0, px, py, pz]))
+    err = np.linalg.norm(RTs - Rt)
+    assert err < 1e-7, f"Reconstruction error {err} >= 1e-7"
+
+    return np.array([q0, q1, q2, q3, p0, px, py, pz], dtype=np.float64)
+
+
+def get_dual_quaternions_init_val(w3d, uv, As):
+    """Compute initial dual quaternion from 2D-3D correspondences via DLT.
+
+    Args:
+        w3d: Nx3 or Nx4 array of 3D world coordinates
+        uv:  Nx2 or Nx3 array of 2D image coordinates
+        As:  3x3 camera intrinsic matrix
+    Returns:
+        x0_dqt: (8,) initial dual quaternion [q0,q1,q2,q3,p0,px,py,pz]
+        init_err: initial reprojection RMS error
+    """
+    w3d = np.atleast_2d(w3d).copy()
+    uv = np.atleast_2d(uv).copy()
+    if w3d.shape[0] < w3d.shape[1]:
+        w3d = w3d.T
+    if uv.shape[0] < uv.shape[1]:
+        uv = uv.T
+    assert w3d.shape[0] == uv.shape[0]
+
+    N = w3d.shape[0]
+    w = np.column_stack([w3d[:, :3], np.ones(N)])
+    uv_h = np.column_stack([uv[:, :2], np.ones(N)])
+
+    Pa = dlt(w, uv_h)
+    Rt0 = np.linalg.solve(As, Pa)  # As \ Pa
+
+    # SVD to enforce det(R)=1
+    U_svd, S_svd, Vt_svd = np.linalg.svd(Rt0[:3, :3])
+    scale = 1.0 / np.max(S_svd)  # MATLAB norm(s) = 2-norm = max singular value
+
+    R_candidate = U_svd @ Vt_svd
+    if np.linalg.det(R_candidate) < 0:
+        Rt = np.column_stack([-R_candidate, -scale * Rt0[:, 3]])
+    else:
+        Rt = np.column_stack([R_candidate, scale * Rt0[:, 3]])
+
+    reproj_err = get_reprojection_error(As, Rt, uv_h, w)
+    init_err = np.sqrt(np.dot(reproj_err, reproj_err) / len(reproj_err))
+    x0_dqt = get_init_val(Rt)
+
+    return x0_dqt, init_err
+
+
+if __name__ == "__main__":
+    print("geometry_utils loaded OK")
