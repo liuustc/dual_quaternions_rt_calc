@@ -136,16 +136,101 @@ def dlt(XYZ, uv):
     return P
 
 
-def get_init_val(Rt):
+def _solve_dual_part(Rt, q0, q1, q2, q3):
+    """Solve translation dual part [p0,px,py,pz] from [R|t] and rotation quaternion.
+
+    Uses pseudoinverse + null-space projection to enforce q·p = 0.
+    """
+    A = np.array([
+        [-2*q1,  2*q0, -2*q3,  2*q2],
+        [-2*q2,  2*q3,  2*q0, -2*q1],
+        [-2*q3, -2*q2,  2*q1,  2*q0],
+    ], dtype=np.float64)
+    t = Rt[:3, 3]
+    Ap_pinv = np.linalg.pinv(A)
+    p_particular = Ap_pinv @ t
+    q_vec = np.array([q0, q1, q2, q3])
+    lam = -np.dot(q_vec, p_particular) / np.dot(q_vec, q_vec)
+    return p_particular + lam * q_vec
+
+
+def _rotm_to_quat_shepperd(R):
+    """Shepperd's method — numerically stable rotation matrix to quaternion.
+
+    Selects the largest quaternion component as anchor to avoid division
+    by small numbers. Denominator is always 4*max(|q_i|) >= 2.
+    """
+    r = R.flatten(order='F')  # column-major: r[0]=r11, r[1]=r21, ...
+
+    q0sq = 0.25 * (1 + r[0] + r[4] + r[8])
+    q1sq = 0.25 * (1 + r[0] - r[4] - r[8])
+    q2sq = 0.25 * (1 - r[0] + r[4] - r[8])
+    q3sq = 0.25 * (1 - r[0] - r[4] + r[8])
+
+    if q0sq >= max(q1sq, q2sq, q3sq):
+        q0 = np.sqrt(q0sq)
+        d = 4 * q0
+        q1 = (r[5] - r[7]) / d   # R_{32} - R_{23} = 4q0q1
+        q2 = (r[6] - r[2]) / d   # R_{13} - R_{31} = 4q0q2
+        q3 = (r[1] - r[3]) / d   # R_{21} - R_{12} = 4q0q3
+    elif q1sq >= max(q2sq, q3sq):
+        q1 = np.sqrt(q1sq)
+        d = 4 * q1
+        q0 = (r[5] - r[7]) / d
+        q2 = (r[1] + r[3]) / d   # R_{21} + R_{12}
+        q3 = (r[6] + r[2]) / d   # R_{13} + R_{31}
+    elif q2sq >= q3sq:
+        q2 = np.sqrt(q2sq)
+        d = 4 * q2
+        q0 = (r[6] - r[2]) / d
+        q1 = (r[1] + r[3]) / d
+        q3 = (r[5] + r[7]) / d   # R_{32} + R_{23}
+    else:
+        q3 = np.sqrt(q3sq)
+        d = 4 * q3
+        q0 = (r[1] - r[3]) / d
+        q1 = (r[6] + r[2]) / d
+        q2 = (r[5] + r[7]) / d
+
+    return q0, q1, q2, q3
+
+
+def get_init_val(Rt, method='shepperd'):
     """Extract dual quaternion [q0,q1,q2,q3,p0,px,py,pz] from 3x4 [R|t].
 
     Args:
         Rt: 3x4 [R|t] matrix
+        method: 'shepperd' (default, numerically stable) or 'chain' (original)
     Returns:
         init_val: (8,) array [q0, q1, q2, q3, p0, px, py, pz]
     """
-    R_t = Rt[:3, :3].T
-    a = R_t.flatten(order='F')  # column-major like MATLAB's R_t(:)
+    if method == 'shepperd':
+        q0, q1, q2, q3 = _rotm_to_quat_shepperd(Rt[:3, :3])
+    elif method == 'chain':
+        q0, q1, q2, q3 = _rotm_to_quat_chain(Rt[:3, :3])
+    else:
+        raise ValueError(f"Unknown method: {method!r}")
+
+    # Align sign convention: ensure q0 > 0.
+    # Both q and -q represent the same rotation, but the dual part depends on
+    # q's sign, so we must pick a consistent convention before solving for p.
+    if q0 < 0:
+        q0, q1, q2, q3 = -q0, -q1, -q2, -q3
+
+    rs = _solve_dual_part(Rt, q0, q1, q2, q3)
+    p0, px, py, pz = rs
+
+    RTs = get_rt(np.array([q0, q1, q2, q3, p0, px, py, pz]))
+    err = np.linalg.norm(RTs - Rt)
+    assert err < 1e-7, f"Reconstruction error {err} >= 1e-7"
+
+    return np.array([q0, q1, q2, q3, p0, px, py, pz], dtype=np.float64)
+
+
+def _rotm_to_quat_chain(R):
+    """Original chain-division method (from MATLAB). Fast but not robust to edge cases."""
+    R_t = R.T
+    a = R_t.flatten(order='F')
 
     qz2 = (a[2] + a[6]) * (a[5] + a[7]) / (4.0 * (a[1] + a[3]))
     assert qz2 >= 0, f"qz2={qz2} < 0"
@@ -167,36 +252,17 @@ def get_init_val(Rt):
         if q0q3 * q0 * q3 < 0:
             q0 = -q0
 
-    A = np.array([
-        [-2*q1,  2*q0, -2*q3,  2*q2],
-        [-2*q2,  2*q3,  2*q0, -2*q1],
-        [-2*q3, -2*q2,  2*q1,  2*q0],
-    ], dtype=np.float64)
-    t = Rt[:3, 3]
-    # A is 3x4 underdetermined. MATLAB's A\t returns minimum-norm solution.
-    # We also enforce dual quaternion constraint: q·p = 0.
-    # null(A) = span(q), so p = p_particular + λ*q where λ = -(q·p_p)/(q·q)
-    Ap_pinv = np.linalg.pinv(A)
-    p_particular = Ap_pinv @ t
-    q_vec = np.array([q0, q1, q2, q3])
-    lam = -np.dot(q_vec, p_particular) / np.dot(q_vec, q_vec)
-    rs = p_particular + lam * q_vec
-    p0, px, py, pz = rs
-
-    RTs = get_rt(np.array([q0, q1, q2, q3, p0, px, py, pz]))
-    err = np.linalg.norm(RTs - Rt)
-    assert err < 1e-7, f"Reconstruction error {err} >= 1e-7"
-
-    return np.array([q0, q1, q2, q3, p0, px, py, pz], dtype=np.float64)
+    return q0, q1, q2, q3
 
 
-def get_dual_quaternions_init_val(w3d, uv, As):
+def get_dual_quaternions_init_val(w3d, uv, As, method='shepperd'):
     """Compute initial dual quaternion from 2D-3D correspondences via DLT.
 
     Args:
         w3d: Nx3 or Nx4 array of 3D world coordinates
         uv:  Nx2 or Nx3 array of 2D image coordinates
         As:  3x3 camera intrinsic matrix
+        method: 'shepperd' (default, numerically stable) or 'chain' (original)
     Returns:
         x0_dqt: (8,) initial dual quaternion [q0,q1,q2,q3,p0,px,py,pz]
         init_err: initial reprojection RMS error
@@ -228,7 +294,7 @@ def get_dual_quaternions_init_val(w3d, uv, As):
 
     reproj_err = get_reprojection_error(As, Rt, uv_h, w)
     init_err = np.sqrt(np.dot(reproj_err, reproj_err) / len(reproj_err))
-    x0_dqt = get_init_val(Rt)
+    x0_dqt = get_init_val(Rt, method=method)
 
     return x0_dqt, init_err
 
