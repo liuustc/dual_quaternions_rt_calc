@@ -1,8 +1,9 @@
 """
 Geometry utilities for dual-quaternion camera pose estimation.
-Python translation of: get_dual_quaternions_init_val.m
+Python translation of: get_dual_quaternions_init_val.m, optimize_dual_quaternions.m
 """
 import numpy as np
+from scipy.optimize import least_squares
 
 
 def get_rt(x0):
@@ -230,6 +231,63 @@ def get_dual_quaternions_init_val(w3d, uv, As):
     x0_dqt = get_init_val(Rt)
 
     return x0_dqt, init_err
+
+
+def constrain_error(x0):
+    """Compute dual quaternion constraint errors.
+
+    c1 = q0^2 + q1^2 + q2^2 + q3^2 - 1  (unit quaternion)
+    c2 = q0*p0 + q1*px + q2*py + q3*pz   (orthogonality)
+    """
+    q0, q1, q2, q3, p0, px, py, pz = x0
+    c1 = q0**2 + q1**2 + q2**2 + q3**2 - 1
+    c2 = q0*p0 + q1*px + q2*py + q3*pz
+    return np.array([c1, c2])
+
+
+def _cost_function(x0, As, uv, w):
+    """Cost function for LM optimizer: reprojection + soft constraints.
+
+    Returns residual vector of length 4N: [u_err; v_err; c1*ones(2N); c2*ones(2N)]
+    """
+    Rt = get_rt(x0)
+    reproj_err = get_reprojection_error(As, Rt, uv, w)
+    c = constrain_error(x0)
+    c1 = np.full(len(reproj_err), c[0])
+    c2 = np.full(len(reproj_err), c[1])
+    return np.concatenate([reproj_err, c1, c2])
+
+
+def optimize_dual_quaternions(x0_init, As, uv, w):
+    """Optimize dual quaternion via Levenberg-Marquardt.
+
+    Args:
+        x0_init: (8,) initial dual quaternion [q0,q1,q2,q3,p0,px,py,pz]
+        As: 3x3 camera intrinsic matrix
+        uv: Nx3 homogeneous 2D image points
+        w:  Nx4 homogeneous 3D world points
+    Returns:
+        optimized_dual_quaternions: (8,) optimized state
+        Rt_optimized: 3x4 [R|t] matrix
+        optimized_reproject_error: mean reprojection error in pixels
+        constrain_err: (2,) constraint errors [c1, c2]
+    """
+    result = least_squares(
+        _cost_function, x0_init, args=(As, uv, w),
+        method='lm',
+        ftol=1e-15, xtol=1e-15, max_nfev=1000000,
+    )
+    optimized_dual_quaternions = result.x
+
+    Rt_optimized = get_rt(optimized_dual_quaternions)
+    reproj_err = get_reprojection_error(As, Rt_optimized, uv, w)
+    N = len(reproj_err) // 2
+    uerr = reproj_err[:N]
+    verr = reproj_err[N:]
+    optimized_reproject_error = np.mean(np.sqrt(uerr**2 + verr**2))
+    constrain_err = constrain_error(optimized_dual_quaternions)
+
+    return optimized_dual_quaternions, Rt_optimized, optimized_reproject_error, constrain_err
 
 
 if __name__ == "__main__":

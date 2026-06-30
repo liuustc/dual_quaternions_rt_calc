@@ -6,7 +6,7 @@ instead of raw parameters.
 """
 import os, sys, numpy as np
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "Python"))
 from geometry_utils import get_dual_quaternions_init_val, get_rt, get_reprojection_error
 
 
