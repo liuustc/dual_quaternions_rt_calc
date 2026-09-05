@@ -12,7 +12,8 @@ bool load_matrix(const std::string& path, Eigen::MatrixXd& out);
 // Parse result.txt: lines of "idx error runtime"; lines whose first token is
 // not an integer are skipped (mirrors Python load_result_txt).
 // Returns map idx -> (error, runtime).
-bool load_result_txt(const std::string& path, std::map<int, std::pair<double, double>>& ref);
+bool load_result_txt(const std::string& path,
+                     std::map<int, std::pair<double, double>>& ref);
 
 // Strict mirror of numpy.intersect1d(uv_id, w3d_id, return_indices=True):
 // correspondences sorted ascending by id, exact id equality.

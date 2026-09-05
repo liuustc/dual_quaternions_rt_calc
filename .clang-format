@@ -1,0 +1,11 @@
+# Base: Google style.
+#
+# Additional project conventions that clang-format CANNOT enforce (apply
+# manually, enforce in review):
+#   1. Always use braces for if/for/while/else bodies, even for single
+#      statements; the body statement goes on its own line
+#      (no `if (...) { break; }`).
+#   2. One declaration per statement: no `int a, b, c;`.
+#   3. No uninitialized objects: initialize matrices/arrays, e.g.
+#      `Eigen::Matrix<double, 3, 4> Rt = {};`.
+BasedOnStyle: Google
