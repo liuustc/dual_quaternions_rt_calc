@@ -8,20 +8,26 @@
 ├── MATLAB/                          # 原始 MATLAB 实现
 │   ├── main.m                       # 主流程
 │   ├── get_dual_quaternions_init_val.m  # DLT 初值计算
-│   └── optimize_dual_quaternions.m  # LM 优化
+│   ├── optimize_dual_quaternions.m  # LM 优化
+│   └── to_liuhui_20200611.m         # 独立测试脚本
 ├── Python/                          # Python 移植
 │   ├── geometry_utils.py            # 核心算法库
-│   └── main.py                      # 主流程（等价于 MATLAB/main.m）
+│   ├── main.py                      # 主流程（等价于 MATLAB/main.m）
+│   ├── test_init.py                 # 验证 DLT 初值（旋转矩阵匹配度）
+│   └── test_optimize.py             # 验证 LM 优化（反投误差匹配度）
+├── cpp/                             # C++ 移植（CMake + Eigen）
+│   ├── CMakeLists.txt
+│   ├── src/                         # data_io / geometry_utils / main
+│   └── test/                        # test_init / test_optimize
 ├── cali_09/                         # 标定数据集（78 张图像）
-│   ├── 参数/                        # 共享参数
+│   ├── param/                       # 共享参数（C++ 使用）
+│   ├── 参数/                        # 共享参数（MATLAB 使用，与 param/ 内容相同）
 │   │   ├── As_k3r_new.txt           # 相机内参矩阵 3×3
 │   │   ├── k3r_new.txt              # 畸变系数（未使用，输入已去畸变）
 │   │   └── w3d_bazi_mean.txt        # 世界坐标系 3D 点
 │   └── 1/ ~ 78/                     # 每张图像的数据
 │       ├── uv_without_distortion.txt # 去畸变后的 2D 像素坐标
 │       └── CoorCode_ins.txt         # 辅助元数据
-├── test_init.py                     # 验证 DLT 初值（旋转矩阵匹配度）
-├── test_optimize.py                 # 验证 LM 优化（反投误差匹配度）
 ├── x0_dqt_all.txt                   # MATLAB 输出的初值参考
 └── result.txt                       # MATLAB 输出的优化结果参考
 ```
@@ -72,9 +78,22 @@ python Python/main.py
 
 输出：每张图像的反投误差、约束误差、耗时，以及与 MATLAB result.txt 的比对。
 
+### C++
+
+```bash
+cmake -S cpp -B cpp/build -G "MinGW Makefiles" \
+      -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe \
+      -DCMAKE_MAKE_PROGRAM=C:/mingw64/bin/mingw32-make.exe
+cmake --build cpp/build
+ctest --test-dir cpp/build
+cpp/build/dq_main.exe          # 主流程（等价于 MATLAB/main.m）
+```
+
+依赖 Eigen 3.4（`CMakeLists.txt` 中 `EIGEN3_INCLUDE_DIR` 指向本地路径，可按需修改）。
+
 ### MATLAB
 
-在 MATLAB 中打开 `MATLAB/main.m`，修改路径后运行。需要 Optimization Toolbox（`lsqnonlin`）。
+在 MATLAB 中打开 `MATLAB/main.m` 运行（路径已指向本仓库 `cali_09/`）。需要 Optimization Toolbox（`lsqnonlin`）。
 
 ## 数据格式
 
@@ -91,10 +110,10 @@ point_id 用于 2D-3D 点匹配，`np.intersect1d` 取交集。
 
 78 张标定图像全部通过（与 MATLAB 输出比对）：
 
-| 测试脚本 | 验证内容 | 最大误差 |
-|----------|----------|----------|
-| `test_init.py` | 旋转矩阵 R 匹配 | 1.1e-10 |
-| `test_optimize.py` | 反投误差匹配 | 8.5e-09 px |
+| 测试 | 验证内容 | 最大误差 |
+|------|----------|----------|
+| `Python/test_init.py`、`cpp/test/test_init.cpp` | 旋转矩阵 R 匹配 | 1.1e-10 |
+| `Python/test_optimize.py`、`cpp/test/test_optimize.cpp` | 反投误差匹配 | 8.5e-09 px |
 
 预期反投误差：0.05–0.08 px/图像。
 

@@ -3,12 +3,12 @@ clear all
 format long g
 
 
-path = 'D:\20200102\to_liuhui_20200330\dual_quaternions_rt_calc\dual_quaternions_rt_calc\cali_09\参数';
+path = 'D:\20200102\to_liuhui_20200330\dual_quaternions_rt_calc\cali_09\参数';
 As = load([path, '/As_k3r_new.txt']);
 k3r_new = load([path, '/k3r_new.txt']);
 w3d = load([path, '/w3d_bazi_mean.txt']);
 
-data_path = 'D:\20200102\to_liuhui_20200330\dual_quaternions_rt_calc\dual_quaternions_rt_calc\cali_09\';
+data_path = 'D:\20200102\to_liuhui_20200330\dual_quaternions_rt_calc\cali_09\';
 N = 78;
 
 t1 = tic;

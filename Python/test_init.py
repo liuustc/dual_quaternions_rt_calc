@@ -4,14 +4,13 @@ The reference x0_dqt_all.txt uses a different dual quaternion parametrization
 (pz≈0, no q·p=0 constraint), so we compare Rt matrices and reprojection errors
 instead of raw parameters.
 """
-import os, sys, numpy as np
+import os, numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "Python"))
 from geometry_utils import get_dual_quaternions_init_val, get_rt, get_reprojection_error
 
 
 def main():
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     param_dir = os.path.join(base, "cali_09", "\u53c2\u6570")
     data_dir = os.path.join(base, "cali_09")
 

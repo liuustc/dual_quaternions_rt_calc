@@ -2,9 +2,8 @@
 Test: run full pipeline (init + LM optimize) for all 78 images,
 compare reprojection errors with result.txt.
 """
-import os, sys, time, numpy as np
+import os, time, numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "Python"))
 from geometry_utils import (
     get_dual_quaternions_init_val, optimize_dual_quaternions,
     get_rt, get_reprojection_error,
@@ -32,7 +31,7 @@ def load_result_txt(path):
 
 
 def main():
-    base = os.path.dirname(os.path.abspath(__file__))
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     param_dir = os.path.join(base, "cali_09", "\u53c2\u6570")
     data_dir = os.path.join(base, "cali_09")
     result_path = os.path.join(base, "result.txt")
