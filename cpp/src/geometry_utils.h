@@ -16,8 +16,8 @@ Eigen::VectorXd get_reprojection_error(const Eigen::Matrix3d& As,
                                        const Eigen::MatrixXd& uv,
                                        const Eigen::MatrixXd& w3d);
 
-// Constraint errors: c1 = |q|^2 - 1, c2 = q . p
-Eigen::Matrix2d constrain_error(const Vec8& x0);
+// Constraint errors: c1 = |q|^2 - 1, c2 = q . p  (2 scalars, not a 2x2 matrix)
+Eigen::Vector2d constrain_error(const Vec8& x0);
 
 // DLT initialization + Shepperd quaternion extraction
 // (mirrors Python get_dual_quaternions_init_val, method='shepperd')
@@ -30,7 +30,7 @@ struct LmOutput {
   Vec8 x = {};
   Eigen::Matrix<double, 3, 4> rt = {};
   double reproj_mean_err = 0.0;
-  Eigen::Matrix2d c_err = {};
+  Eigen::Vector2d c_err = {};
   long n_iter = 0;
 };
 

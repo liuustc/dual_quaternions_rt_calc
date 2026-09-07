@@ -8,6 +8,9 @@ MATLAB (original), Python (verified port), C++ (CMake + Eigen port).
 
 ## Repository Structure
 
+- `config.json` — **single source of truth for all data paths** (read by both the
+  Python and C++ implementations; MATLAB has its own hardcoded paths). Relative
+  paths resolve against the config file's directory, so the repo can move freely.
 - `MATLAB/` — original MATLAB implementation
   - `main.m` — entry point; runs pose estimation on 78 calibration images
   - `get_dual_quaternions_init_val.m` — DLT-based initialization + quaternion extraction
@@ -15,15 +18,39 @@ MATLAB (original), Python (verified port), C++ (CMake + Eigen port).
   - `to_liuhui_20200611.m` — standalone test/utility script
 - `Python/` — verified Python port
   - `geometry_utils.py` — core algorithm (normalize, DLT, Shepperd/chain, LM, cost, jacobian)
+  - `config_loader.py` — reads `config.json` (stdlib json), resolves paths to absolute
   - `main.py` — main pipeline (equivalent to MATLAB/main.m)
   - `test_init.py`, `test_optimize.py` — verification against MATLAB references
+  - `test_units.py` — 33 self-contained unit tests (synthetic scenes: get_rt, DLT,
+    Shepperd/chain, init, LM convergence, config loader)
+  - `run_tests.ps1` — one-click runner for all Python tests (auto-falls-back to a
+    numpy/scipy-capable interpreter)
 - `cpp/` — C++ port (CMake + Eigen, hand-written MINPACK-style LM)
-  - `CMakeLists.txt`, `build.ps1` (one-click MinGW build), `src/` (data_io, geometry_utils, main),
-    `test/` (test_init, test_optimize)
+  - `CMakeLists.txt`, `build.ps1` (one-click MinGW build), `src/` (config, data_io,
+    geometry_utils, main), `test/` (test_init, test_optimize, test_units)
+  - `src/geometry_utils_detail.h` — internal pipeline pieces (normalize, dlt,
+    shepperd, solve_dual_part, cost, jacobian) in `namespace dq::detail`, exposed
+    for unit tests; production code uses only `geometry_utils.h`
+  - `third_party/nlohmann/json.hpp` — vendored JSON parser (v3.11.3) for config.json
   - `build/` — build artifacts (git-ignored)
 - `cali_09/` — calibration dataset (78 image folders + shared params)
-  - `param/` (English) and `参数/` (Chinese) hold identical files; C++ uses `param/`, MATLAB uses `参数/`
+  - `param/` (English) and `参数/` (Chinese) hold identical files; config.json points
+    at `param/`; MATLAB uses `参数/`
 - `result.txt`, `x0_dqt_all.txt` — MATLAB reference outputs used by the tests
+
+## Configuration (Python + C++)
+
+All Python and C++ entry points take an optional config path argument and otherwise
+locate `config.json` automatically (Python: repo root relative to `config_loader.py`;
+C++: walks up from the current working directory). Examples:
+
+```bash
+python Python/main.py [config.json]
+./cpp/build/dq_main.exe [config.json]   # same for test_init / test_optimize
+```
+
+To run against a different dataset, copy `config.json`, edit the `data` paths and
+`pipeline.num_images`, and pass it as the argument — no code changes needed.
 
 ## Build & Test (C++)
 
@@ -34,6 +61,13 @@ different generator, e.g. Visual Studio):
 cpp\build.ps1 -Test
 ```
 
+## One-Click Test Runners
+
+```powershell
+Python\run_tests.ps1   # all Python tests (units + init + optimize)
+cpp\build.ps1 -Test    # configure + build + ctest (all 3 C++ test targets)
+```
+
 Manual equivalent:
 
 ```bash
@@ -41,7 +75,7 @@ cmake -S cpp -B cpp/build -G "MinGW Makefiles" \
       -DCMAKE_CXX_COMPILER=C:/mingw64/bin/g++.exe \
       -DCMAKE_MAKE_PROGRAM=C:/mingw64/bin/mingw32-make.exe
 cmake --build cpp/build
-ctest --test-dir cpp/build   # both tests must pass (exit 0)
+ctest --test-dir cpp/build   # all 3 tests must pass (exit 0)
 ```
 
 ## Coding Conventions (C++)
@@ -58,8 +92,9 @@ ctest --test-dir cpp/build   # both tests must pass (exit 0)
 
 ## Critical Gotchas
 
-- **Hardcoded paths**: `cpp/src/main.cpp`, `cpp/test/*.cpp` and `MATLAB/main.m` contain
-  absolute paths pointing to this repository's location. If the repo moves, update them.
+- **Hardcoded paths**: only `MATLAB/main.m` still contains absolute paths (kept
+  as-is deliberately). Python and C++ read everything from `config.json` — do NOT
+  reintroduce hardcoded paths there; extend the config schema instead.
 - **Eigen**: `CMakeLists.txt` points to `D:/20200102/to_liuhui_20200330/eigen-3.4.1`.
   Do NOT use the old `D:\20200102\eigen3` (corrupted 3.3.90 copy: broken typedefs and a bad
   `Transpositions.h` patch).

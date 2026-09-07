@@ -4,9 +4,11 @@
 #include <stdexcept>
 #include <string>
 
+#include "geometry_utils_detail.h"
+
 namespace dq {
 
-namespace {
+namespace detail {
 
 // Isotropic normalization: centroid to origin, scale mean distance to sqrt(2).
 // pos: Nx3 (2D homogeneous) or Nx4 (3D homogeneous).
@@ -191,13 +193,6 @@ Eigen::Vector4d solve_dual_part(const Eigen::Matrix<double, 3, 4>& Rt,
   return p_particular + lam * qv;
 }
 
-struct CostContext {
-  Eigen::Matrix3d As = {};
-  Eigen::MatrixXd uv = {};   // Nx3
-  Eigen::MatrixXd w3d = {};  // Nx4
-  int N = 0;
-};
-
 // Residual vector (length 6N, same layout as the Python and MATLAB reference
 // implementations):
 //   [reproj(2N); c1 * ones(2N); c2 * ones(2N)]
@@ -206,7 +201,7 @@ Eigen::VectorXd cost(const Vec8& x, const CostContext& ctx) {
   const Eigen::Matrix<double, 3, 4> Rt = get_rt(x);
   const Eigen::VectorXd re =
       get_reprojection_error(ctx.As, Rt, ctx.uv, ctx.w3d);
-  const Eigen::Matrix2d c = constrain_error(x);
+  const Eigen::Vector2d c = constrain_error(x);
   Eigen::VectorXd r(6 * N);
   r.head(2 * N) = re;
   r.segment(2 * N, 2 * N).setConstant(c(0));
@@ -227,7 +222,7 @@ Eigen::MatrixXd jacobian(const Vec8& x, const CostContext& ctx) {
   return J;
 }
 
-}  // namespace
+}  // namespace detail
 
 Eigen::Matrix<double, 3, 4> get_rt(const Vec8& x0) {
   const double q0 = x0[0];
@@ -283,8 +278,8 @@ Eigen::VectorXd get_reprojection_error(const Eigen::Matrix3d& As,
   return err;
 }
 
-Eigen::Matrix2d constrain_error(const Vec8& x0) {
-  Eigen::Matrix2d c = {};
+Eigen::Vector2d constrain_error(const Vec8& x0) {
+  Eigen::Vector2d c = {};
   c(0) = x0[0] * x0[0] + x0[1] * x0[1] + x0[2] * x0[2] + x0[3] * x0[3] - 1.0;
   c(1) = x0[0] * x0[4] + x0[1] * x0[5] + x0[2] * x0[6] + x0[3] * x0[7];
   return c;
@@ -294,7 +289,7 @@ void get_dual_quaternions_init_val(const Eigen::MatrixXd& w3d,
                                    const Eigen::MatrixXd& uv,
                                    const Eigen::Matrix3d& As, Vec8& x0,
                                    double& init_err) {
-  const Eigen::Matrix<double, 3, 4> P = dlt(w3d, uv);
+  const Eigen::Matrix<double, 3, 4> P = detail::dlt(w3d, uv);
   const Eigen::Matrix<double, 3, 4> Rt0 = As.inverse() * P;
 
   const Eigen::Matrix3d M = Rt0.leftCols<3>();
@@ -316,14 +311,14 @@ void get_dual_quaternions_init_val(const Eigen::MatrixXd& w3d,
   init_err = std::sqrt(re.squaredNorm() / re.size());
 
   double q[4] = {0.0, 0.0, 0.0, 0.0};
-  rotm_to_quat_shepperd(Rt.leftCols<3>(), q);
+  detail::rotm_to_quat_shepperd(Rt.leftCols<3>(), q);
   if (q[0] < 0) {  // sign convention: q0 > 0
     q[0] = -q[0];
     q[1] = -q[1];
     q[2] = -q[2];
     q[3] = -q[3];
   }
-  const Eigen::Vector4d p = solve_dual_part(Rt, q);
+  const Eigen::Vector4d p = detail::solve_dual_part(Rt, q);
 
   x0 << q[0], q[1], q[2], q[3], p(0), p(1), p(2), p(3);
 
@@ -387,20 +382,20 @@ void get_dual_quaternions_init_val(const Eigen::MatrixXd& w3d,
 LmOutput optimize_dual_quaternions(const Vec8& x0, const Eigen::Matrix3d& As,
                                    const Eigen::MatrixXd& uv,
                                    const Eigen::MatrixXd& w3d) {
-  const CostContext ctx{As, uv, w3d, static_cast<int>(uv.rows())};
+  const detail::CostContext ctx{As, uv, w3d, static_cast<int>(uv.rows())};
   const double gtol = 1e-8;
   const double ftol = 1e-15;
   const double xtol = 1e-15;
   const long max_iter = 1000000;
 
   Vec8 x = x0;
-  Eigen::VectorXd fvec = cost(x, ctx);
+  Eigen::VectorXd fvec = detail::cost(x, ctx);
   double fvecnorm = std::sqrt(fvec.squaredNorm());
 
   LmOutput out;
   out.n_iter = 0;
 
-  Eigen::MatrixXd J = jacobian(x, ctx);
+  Eigen::MatrixXd J = detail::jacobian(x, ctx);
   Eigen::VectorXd gdiag = (J.transpose() * J).diagonal();
   for (int i = 0; i < 8; ++i) {
     if (gdiag[i] <= 0.0) {
@@ -438,7 +433,7 @@ LmOutput optimize_dual_quaternions(const Vec8& x0, const Eigen::Matrix3d& As,
     }
 
     const Vec8 xt = x + dx;
-    const Eigen::VectorXd fnew = cost(xt, ctx);
+    const Eigen::VectorXd fnew = detail::cost(xt, ctx);
     const double fnewnorm = std::sqrt(fnew.squaredNorm());
 
     if (fnewnorm < fvecnorm) {
@@ -448,7 +443,7 @@ LmOutput optimize_dual_quaternions(const Vec8& x0, const Eigen::Matrix3d& As,
       fvec = fnew;
       fvecnorm = fnewnorm;
       lambda = lambda / 3.0;
-      J = jacobian(x, ctx);
+      J = detail::jacobian(x, ctx);
       for (int i = 0; i < 8; ++i) {
         const double g = J.col(i).squaredNorm();  // diag(J^T J) per column
         if (g > 0.0) {

@@ -3,28 +3,29 @@ Test: verify Python init matches MATLAB by comparing Rt geometry and reprojectio
 The reference x0_dqt_all.txt uses a different dual quaternion parametrization
 (pz≈0, no q·p=0 constraint), so we compare Rt matrices and reprojection errors
 instead of raw parameters.
+Usage: python test_init.py [config_json]
 """
-import os, numpy as np
+import os, sys, numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from config_loader import load_config
 from geometry_utils import get_dual_quaternions_init_val, get_rt, get_reprojection_error
 
 
 def main():
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    param_dir = os.path.join(base, "cali_09", "\u53c2\u6570")
-    data_dir = os.path.join(base, "cali_09")
+    cfg = load_config(sys.argv[1] if len(sys.argv) > 1 else None)
 
-    As = np.loadtxt(os.path.join(param_dir, "As_k3r_new.txt"))
-    w3d = np.loadtxt(os.path.join(param_dir, "w3d_bazi_mean.txt"))
-    ref = np.loadtxt(os.path.join(base, "x0_dqt_all.txt"), delimiter="\t")
+    As = np.loadtxt(cfg.intrinsics_path)
+    w3d = np.loadtxt(cfg.world_points_path)
+    ref = np.loadtxt(cfg.x0_dqt_all_txt, delimiter="\t")
 
-    N = 78
+    N = cfg.num_images
     max_R_diff = 0.0
     max_reproj = 0.0
     all_pass = True
 
     for idx in range(1, N + 1):
-        uv_raw = np.loadtxt(os.path.join(data_dir, str(idx), "uv_without_distortion.txt"))
+        uv_raw = np.loadtxt(cfg.image_points_path(idx))
         _, ia, ib = np.intersect1d(uv_raw[:, -1], w3d[:, -1], return_indices=True)
         w = np.column_stack([w3d[ib, :3], np.ones(len(ib))])
         uv = np.column_stack([uv_raw[ia, :2], np.ones(len(ia))])
@@ -52,7 +53,8 @@ def main():
         print("PASS — rotation matches reference, reprojection < 5px for all images")
     else:
         print("FAIL")
+    return 0 if all_pass else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

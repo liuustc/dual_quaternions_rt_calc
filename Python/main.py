@@ -1,10 +1,13 @@
 """
 Python port of main.m — dual quaternion camera pose estimation.
-Runs DLT init + LM optimization on 78 calibration images, prints reprojection error.
+Runs DLT init + LM optimization on the calibration image set, prints
+reprojection error. All data paths come from config.json (shared with
+the C++ implementation). Usage: python main.py [config_json]
 """
 import os, sys, time, numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from config_loader import load_config
 from geometry_utils import (
     get_dual_quaternions_init_val, optimize_dual_quaternions,
 )
@@ -26,21 +29,18 @@ def load_result_txt(path):
 
 
 def main():
-    base = os.path.dirname(os.path.abspath(__file__))
-    param_dir = os.path.join(base, "..", "cali_09", "\u53c2\u6570")
-    data_dir = os.path.join(base, "..", "cali_09")
-    result_path = os.path.join(base, "..", "result.txt")
+    cfg = load_config(sys.argv[1] if len(sys.argv) > 1 else None)
 
-    As = np.loadtxt(os.path.join(param_dir, "As_k3r_new.txt"))
-    w3d = np.loadtxt(os.path.join(param_dir, "w3d_bazi_mean.txt"))
-    ref = load_result_txt(result_path)
+    As = np.loadtxt(cfg.intrinsics_path)
+    w3d = np.loadtxt(cfg.world_points_path)
+    ref = load_result_txt(cfg.result_txt)
 
-    N = 78
+    N = cfg.num_images
     error_collect = np.zeros((N, 3))
     t_total = time.time()
 
     for idx in range(1, N + 1):
-        uv_raw = np.loadtxt(os.path.join(data_dir, str(idx), "uv_without_distortion.txt"))
+        uv_raw = np.loadtxt(cfg.image_points_path(idx))
         _, ia, ib = np.intersect1d(uv_raw[:, -1], w3d[:, -1], return_indices=True)
         w = np.column_stack([w3d[ib, :3], np.ones(len(ib))])
         uv = np.column_stack([uv_raw[ia, :2], np.ones(len(ia))])

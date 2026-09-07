@@ -1,0 +1,14 @@
+{
+  "data": {
+    "param_dir": "cali_09/param",
+    "data_dir": "cali_09",
+    "intrinsics_file": "As_k3r_new.txt",
+    "world_points_file": "w3d_bazi_mean.txt",
+    "image_points_file": "uv_without_distortion.txt",
+    "result_txt": "result.txt",
+    "x0_dqt_all_txt": "x0_dqt_all.txt"
+  },
+  "pipeline": {
+    "num_images": 78
+  }
+}

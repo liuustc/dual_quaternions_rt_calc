@@ -1,5 +1,6 @@
-// Port of Python/main.py -- dual quaternion camera pose estimation on 78
-// calibration images. Usage: dq_main [param_dir data_dir result_txt]
+// Port of Python/main.py -- dual quaternion camera pose estimation on the
+// calibration image set. All data paths come from config.json (shared with
+// the Python implementation). Usage: dq_main [config_json]
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -7,22 +8,20 @@
 #include <string>
 #include <vector>
 
+#include "config.h"
 #include "data_io.h"
 #include "geometry_utils.h"
 
 namespace {
 
-void process_image(const std::string& data_dir, int idx,
-                   const Eigen::Matrix3d& As, const Eigen::MatrixXd& w3d_all,
-                   double& reproj_err, double& c1, double& c2,
-                   double& runtime_s) {
+void process_image(const dq::Config& cfg, int idx, const Eigen::Matrix3d& As,
+                   const Eigen::MatrixXd& w3d_all, double& reproj_err,
+                   double& c1, double& c2, double& runtime_s) {
   Eigen::MatrixXd uv_raw = {};
   Eigen::MatrixXd w = {};
   Eigen::MatrixXd uv = {};
-  const std::string path =
-      data_dir + "/" + std::to_string(idx) + "/uv_without_distortion.txt";
-  if (!load_matrix(path, uv_raw)) {
-    throw std::runtime_error("cannot load " + path);
+  if (!load_matrix(cfg.image_points_path(idx), uv_raw)) {
+    throw std::runtime_error("cannot load " + cfg.image_points_path(idx));
   }
   match_points(w3d_all, uv_raw, w, uv);
   if (w.rows() == 0) {
@@ -47,34 +46,23 @@ void process_image(const std::string& data_dir, int idx,
 }  // namespace
 
 int run(int argc, char** argv) {
-  std::string param_dir =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/cali_09/param";
-  std::string data_dir =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/cali_09";
-  std::string result_path =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/result.txt";
-  if (argc >= 4) {
-    param_dir = argv[1];
-    data_dir = argv[2];
-    result_path = argv[3];
-  }
-
-  const int N = 78;
+  const dq::Config cfg = dq::load_config(dq::resolve_config_path(argc, argv));
+  const int N = cfg.num_images;
 
   Eigen::MatrixXd As_m = {};
   Eigen::MatrixXd w3d = {};
-  if (!load_matrix(param_dir + "/As_k3r_new.txt", As_m) || As_m.rows() != 3 ||
+  if (!load_matrix(cfg.intrinsics_path(), As_m) || As_m.rows() != 3 ||
       As_m.cols() != 3) {
-    throw std::runtime_error("cannot load As_k3r_new.txt");
+    throw std::runtime_error("cannot load " + cfg.intrinsics_path());
   }
-  if (!load_matrix(param_dir + "/w3d_bazi_mean.txt", w3d)) {
-    throw std::runtime_error("cannot load w3d_bazi_mean.txt");
+  if (!load_matrix(cfg.world_points_path(), w3d)) {
+    throw std::runtime_error("cannot load " + cfg.world_points_path());
   }
   const Eigen::Matrix3d As = As_m.topLeftCorner(3, 3);
 
   std::map<int, std::pair<double, double>> ref;
-  if (!load_result_txt(result_path, ref)) {
-    throw std::runtime_error("cannot load " + result_path);
+  if (!load_result_txt(cfg.result_txt, ref)) {
+    throw std::runtime_error("cannot load " + cfg.result_txt);
   }
 
   std::vector<double> err_collect(N), time_collect(N);
@@ -86,7 +74,7 @@ int run(int argc, char** argv) {
     double c1 = 0.0;
     double c2 = 0.0;
     double tm = 0.0;
-    process_image(data_dir, idx, As, w3d, reproj_err, c1, c2, tm);
+    process_image(cfg, idx, As, w3d, reproj_err, c1, c2, tm);
     std::printf(
         "reproject mean error %.3fpx, constrain error [ %e, %e ], runtime "
         "%.3fs\n\n",

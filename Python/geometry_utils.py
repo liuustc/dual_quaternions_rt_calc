@@ -27,12 +27,13 @@ def get_reprojection_error(As, Rt, uv, w3d):
     Returns:
         err: (2*N,) vector of [u_err; v_err] stacked
     """
-    # Ensure row-major: rows = points
+    # Ensure row-major: rows = points. Decide orientation by column count,
+    # NOT by rows<cols (that misjudges small inputs, e.g. N=3 -> 3x4 w3d).
     w3d = np.atleast_2d(w3d).copy()
     uv = np.atleast_2d(uv).copy()
-    if w3d.shape[0] < w3d.shape[1]:
+    if w3d.shape[1] not in (3, 4) and w3d.shape[0] in (3, 4):
         w3d = w3d.T
-    if uv.shape[0] < uv.shape[1]:
+    if uv.shape[1] not in (2, 3) and uv.shape[0] in (2, 3):
         uv = uv.T
     N = w3d.shape[0]
     assert uv.shape[0] == N
@@ -117,6 +118,11 @@ def dlt(XYZ, uv):
     XYZ, U = normalize(XYZ)
 
     N = XYZ.shape[0]
+    # Same check as the C++ port: 11 unknowns need >= 6 point pairs.
+    if N < 6:
+        raise ValueError(
+            f"dlt: need at least 6 point pairs for a 3x4 projection, got {N}"
+        )
     A1 = np.vstack([np.zeros((N, 4)), XYZ])
     A2 = np.vstack([-XYZ, np.zeros((N, 4))])
     A3 = np.vstack([
@@ -159,6 +165,8 @@ def _rotm_to_quat_shepperd(R):
 
     Selects the largest quaternion component as anchor to avoid division
     by small numbers. Denominator is always 4*max(|q_i|) >= 2.
+    Squares are clamped at 0 (mirrors the C++ port) so a slightly
+    non-orthonormal R degrades gracefully instead of producing NaN.
     """
     r = R.flatten(order='F')  # column-major: r[0]=r11, r[1]=r21, ...
 
@@ -168,25 +176,25 @@ def _rotm_to_quat_shepperd(R):
     q3sq = 0.25 * (1 - r[0] - r[4] + r[8])
 
     if q0sq >= max(q1sq, q2sq, q3sq):
-        q0 = np.sqrt(q0sq)
+        q0 = np.sqrt(max(0.0, q0sq))
         d = 4 * q0
         q1 = (r[5] - r[7]) / d   # R_{32} - R_{23} = 4q0q1
         q2 = (r[6] - r[2]) / d   # R_{13} - R_{31} = 4q0q2
         q3 = (r[1] - r[3]) / d   # R_{21} - R_{12} = 4q0q3
     elif q1sq >= max(q2sq, q3sq):
-        q1 = np.sqrt(q1sq)
+        q1 = np.sqrt(max(0.0, q1sq))
         d = 4 * q1
         q0 = (r[5] - r[7]) / d
         q2 = (r[1] + r[3]) / d   # R_{21} + R_{12}
         q3 = (r[6] + r[2]) / d   # R_{13} + R_{31}
     elif q2sq >= q3sq:
-        q2 = np.sqrt(q2sq)
+        q2 = np.sqrt(max(0.0, q2sq))
         d = 4 * q2
         q0 = (r[6] - r[2]) / d
         q1 = (r[1] + r[3]) / d
         q3 = (r[5] + r[7]) / d   # R_{32} + R_{23}
     else:
-        q3 = np.sqrt(q3sq)
+        q3 = np.sqrt(max(0.0, q3sq))
         d = 4 * q3
         q0 = (r[1] - r[3]) / d
         q1 = (r[6] + r[2]) / d
@@ -222,15 +230,29 @@ def get_init_val(Rt, method='shepperd'):
 
     RTs = get_rt(np.array([q0, q1, q2, q3, p0, px, py, pz]))
     err = np.linalg.norm(RTs - Rt)
-    assert err < 1e-7, f"Reconstruction error {err} >= 1e-7"
+    # Explicit raise (not assert): asserts vanish under `python -O`,
+    # and the C++ port throws here as well.
+    if err >= 1e-7:
+        raise ValueError(f"dual quaternion reconstruction error {err} >= 1e-7")
 
     return np.array([q0, q1, q2, q3, p0, px, py, pz], dtype=np.float64)
 
 
 def _rotm_to_quat_chain(R):
-    """Original chain-division method (from MATLAB). Fast but not robust to edge cases."""
+    """Original chain-division method (from MATLAB). Fast but NOT robust:
+    it divides by (a[1]+a[3]) = 4*q1*q2, (a[2]+a[6]) = 4*q1*q3 and
+    (a[5]+a[7]) = 4*q2*q3, so any rotation where two of q1,q2,q3 are zero
+    (identity, single-axis rotations, ...) hits division by zero.
+    Kept only for MATLAB parity — prefer method='shepperd'."""
     R_t = R.T
     a = R_t.flatten(order='F')
+
+    den = [a[1] + a[3], a[2] + a[6], a[5] + a[7]]
+    if min(abs(den[0]), abs(den[1]), abs(den[2])) < 1e-12:
+        raise ValueError(
+            "chain method hits a (near-)zero divisor for this rotation; "
+            "use method='shepperd' instead"
+        )
 
     qz2 = (a[2] + a[6]) * (a[5] + a[7]) / (4.0 * (a[1] + a[3]))
     assert qz2 >= 0, f"qz2={qz2} < 0"
@@ -269,9 +291,10 @@ def get_dual_quaternions_init_val(w3d, uv, As, method='shepperd'):
     """
     w3d = np.atleast_2d(w3d).copy()
     uv = np.atleast_2d(uv).copy()
-    if w3d.shape[0] < w3d.shape[1]:
+    # Same orientation rule as get_reprojection_error: by column count.
+    if w3d.shape[1] not in (3, 4) and w3d.shape[0] in (3, 4):
         w3d = w3d.T
-    if uv.shape[0] < uv.shape[1]:
+    if uv.shape[1] not in (2, 3) and uv.shape[0] in (2, 3):
         uv = uv.T
     assert w3d.shape[0] == uv.shape[0]
 
@@ -314,7 +337,7 @@ def constrain_error(x0):
 def _cost_function(x0, As, uv, w):
     """Cost function for LM optimizer: reprojection + soft constraints.
 
-    Returns residual vector of length 4N: [u_err; v_err; c1*ones(2N); c2*ones(2N)]
+    Returns residual vector of length 6N: [reproj(2N); c1*ones(2N); c2*ones(2N)]
     """
     Rt = get_rt(x0)
     reproj_err = get_reprojection_error(As, Rt, uv, w)

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "config.h"
 #include "data_io.h"
 #include "geometry_utils.h"
 
@@ -23,31 +24,21 @@ double frob3(const Eigen::Matrix3d& A) {
 }  // namespace
 
 int run(int argc, char** argv) {
-  std::string param_dir =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/cali_09/param";
-  std::string data_dir =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/cali_09";
-  std::string ref_path =
-      "D:/20200102/to_liuhui_20200330/dual_quaternions_rt_calc/x0_dqt_all.txt";
-  if (argc >= 4) {
-    param_dir = argv[1];
-    data_dir = argv[2];
-    ref_path = argv[3];
-  }
-
-  const int N = 78;
+  const dq::Config cfg = dq::load_config(dq::resolve_config_path(argc, argv));
+  const int N = cfg.num_images;
 
   Eigen::MatrixXd As_m = {};
   Eigen::MatrixXd w3d = {};
   Eigen::MatrixXd ref = {};
-  if (!load_matrix(param_dir + "/As_k3r_new.txt", As_m)) {
-    throw std::runtime_error("cannot load As_k3r_new.txt");
+  if (!load_matrix(cfg.intrinsics_path(), As_m)) {
+    throw std::runtime_error("cannot load " + cfg.intrinsics_path());
   }
-  if (!load_matrix(param_dir + "/w3d_bazi_mean.txt", w3d)) {
-    throw std::runtime_error("cannot load w3d_bazi_mean.txt");
+  if (!load_matrix(cfg.world_points_path(), w3d)) {
+    throw std::runtime_error("cannot load " + cfg.world_points_path());
   }
-  if (!load_matrix(ref_path, ref) || ref.rows() != N || ref.cols() != 8) {
-    throw std::runtime_error("cannot load reference " + ref_path);
+  if (!load_matrix(cfg.x0_dqt_all_txt, ref) || ref.rows() != N ||
+      ref.cols() != 8) {
+    throw std::runtime_error("cannot load reference " + cfg.x0_dqt_all_txt);
   }
   const Eigen::Matrix3d As = As_m.topLeftCorner(3, 3);
 
@@ -59,8 +50,7 @@ int run(int argc, char** argv) {
     Eigen::MatrixXd uv_raw = {};
     Eigen::MatrixXd w = {};
     Eigen::MatrixXd uv = {};
-    const std::string path =
-        data_dir + "/" + std::to_string(idx) + "/uv_without_distortion.txt";
+    const std::string path = cfg.image_points_path(idx);
     if (!load_matrix(path, uv_raw)) {
       throw std::runtime_error("cannot load " + path);
     }
